@@ -64,8 +64,7 @@ jobs:
               }
               buildTypes {
                   release {
-                      minifyEnabled true
-                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+                      minifyEnabled false
                   }
               }
               compileOptions {
@@ -89,7 +88,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">SIMOHAMED AI</string>
-              <string name="accessibility_desc">محرك التحكم الذكي وتنفيذ المهام لـ SIMOHAMED AI</string>
+              <string name="accessibility_desc">SIMOHAMED AI Device Control</string>
           </resources>
           EOF
 
@@ -169,11 +168,8 @@ jobs:
                   val memInfo = ActivityManager.MemoryInfo()
                   actManager.getMemoryInfo(memInfo)
                   val freeRamPercent = (memInfo.availMem.toDouble() / memInfo.totalMem.toDouble()) * 100
-
                   val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                   val batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-
-                  // كيحمي الجهاز: ما كيديرش عمليات ثقيلة إلا كانت الرام متوفرة فوق 20% والبطارية فوق 15%
                   return freeRamPercent > 20.0 && batteryLevel > 15 && !memInfo.lowMemory
               }
 
@@ -218,7 +214,6 @@ jobs:
                       ResourceGuard.optimizeMemory(context)
                   }
                   val skills = JSONObject(prefs.getString("learned_skills", "{}") ?: "{}")
-                  // الحد الأقصى 500 مهارة محفوظة باش ما يعمرش ستوكاج التيليفون
                   if (skills.length() > 500) {
                       val firstKey = skills.keys().next()
                       skills.remove(firstKey)
@@ -229,6 +224,12 @@ jobs:
 
               suspend fun processCommand(input: String, apiKey: String): String {
                   val cmd = input.lowercase().trim()
-
-                  // 1. فحص المهارات المتطورة المحفوظة محلياً (أوفلاين 100%)
                   val skills = JSONObject(prefs.getString("learned_skills", "{}") ?: "{}")
+                  if (skills.has(cmd)) {
+                      return executeLocalTool(skills.getString(cmd))
+                  }
+
+                  when {
+                      cmd.contains("فلاش") || cmd.contains("ضو") || cmd.contains("flash") -> {
+                          return toggleFlashlight()
+                      }
