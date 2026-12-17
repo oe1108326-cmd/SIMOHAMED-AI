@@ -1,0 +1,234 @@
+name: Build SIMOHAMED-AI APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create Project Structure
+        run: |
+          mkdir -p app/src/main/java/com/simohamed/ai
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SIMOHAMED-AI"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.simohamed.ai'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.simohamed.ai"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0-Autonomous"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled true
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+          }
+          EOF
+
+      - name: Generate Android Manifest & Accessibility Config
+        run: |
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">SIMOHAMED AI</string>
+              <string name="accessibility_desc">محرك التحكم الذكي وتنفيذ المهام لـ SIMOHAMED AI</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <accessibility-service xmlns:android="http://android.com"
+              android:description="@string/accessibility_desc"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://android.com">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+                  
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".FloatingBubbleService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse" />
+
+                  <service
+                      android:name=".DeviceControlService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+      - name: Generate AI Core, Resource Guard & Floating Bubble Code
+        run: |
+          cat << 'EOF' > app/src/main/java/com/simohamed/ai/ResourceGuard.kt
+          package com.simohamed.ai
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.os.BatteryManager
+
+          object ResourceGuard {
+              fun canEvolveSafely(context: Context): Boolean {
+                  val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                  val memInfo = ActivityManager.MemoryInfo()
+                  actManager.getMemoryInfo(memInfo)
+                  val freeRamPercent = (memInfo.availMem.toDouble() / memInfo.totalMem.toDouble()) * 100
+
+                  val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                  val batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+                  // كيحمي الجهاز: ما كيديرش عمليات ثقيلة إلا كانت الرام متوفرة فوق 20% والبطارية فوق 15%
+                  return freeRamPercent > 20.0 && batteryLevel > 15 && !memInfo.lowMemory
+              }
+
+              fun optimizeMemory(context: Context) {
+                  try {
+                      context.cacheDir.deleteRecursively()
+                      System.gc()
+                  } catch (_: Exception) {}
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/simohamed/ai/AutonomousBrain.kt
+          package com.simohamed.ai
+
+          import android.content.Context
+          import android.content.Intent
+          import android.hardware.camera2.CameraManager
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.provider.Settings
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          class AutonomousBrain(private val context: Context) {
+              private val prefs = context.getSharedPreferences("SIMOHAMED_EVOLUTION_DB", Context.MODE_PRIVATE)
+              private var flashState = false
+
+              fun isOnline(): Boolean {
+                  val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                  val net = cm.activeNetwork ?: return false
+                  val caps = cm.getNetworkCapabilities(net) ?: return false
+                  return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+              }
+
+              fun saveLearnedSkill(trigger: String, actionCode: String) {
+                  if (!ResourceGuard.canEvolveSafely(context)) {
+                      ResourceGuard.optimizeMemory(context)
+                  }
+                  val skills = JSONObject(prefs.getString("learned_skills", "{}") ?: "{}")
+                  // الحد الأقصى 500 مهارة محفوظة باش ما يعمرش ستوكاج التيليفون
+                  if (skills.length() > 500) {
+                      val firstKey = skills.keys().next()
+                      skills.remove(firstKey)
+                  }
+                  skills.put(trigger.lowercase().trim(), actionCode)
+                  prefs.edit().putString("learned_skills", skills.toString()).apply()
+              }
+
+              suspend fun processCommand(input: String, apiKey: String): String {
+                  val cmd = input.lowercase().trim()
+
+                  // 1. فحص المهارات المتطورة المحفوظة محلياً (أوفلاين 100%)
+                  val skills = JSONObject(prefs.getString("learned_skills", "{}") ?: "{}")
