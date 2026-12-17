@@ -1,0 +1,130 @@
+kt = '''package com.simohamed.ai
+import android.Manifest; import android.accessibilityservice.AccessibilityService; import android.app.*; import android.content.*; import android.graphics.*; import android.graphics.drawable.GradientDrawable; import android.hardware.camera2.CameraManager; import android.net.*; import android.os.*; import android.provider.Settings; import android.speech.*; import android.speech.tts.TextToSpeech; import android.view.*; import android.view.accessibility.AccessibilityEvent; import android.widget.*; import androidx.appcompat.app.AppCompatActivity; import androidx.core.app.ActivityCompat; import kotlinx.coroutines.*; import org.json.*; import java.net.*; import java.util.Locale
+
+class ControlService : AccessibilityService() {
+    companion object { var inst: ControlService? = null }
+    override fun onServiceConnected() { inst = this }
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+    fun back() = performGlobalAction(GLOBAL_ACTION_BACK)
+    fun home() = performGlobalAction(GLOBAL_ACTION_HOME)
+}
+
+class Brain(private val ctx: Context) {
+    private val db = ctx.getSharedPreferences("AI_MEM", Context.MODE_PRIVATE)
+    private var flash = false
+    fun safe(): Boolean {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+        return (mi.availMem.toDouble()/mi.totalMem.toDouble()) > 0.2 && !mi.lowMemory
+    }
+    fun learn(k: String, v: String) {
+        if (!safe()) { ctx.cacheDir.deleteRecursively(); System.gc() }
+        val j = JSONObject(db.getString("skills", "{}") ?: "{}")
+        if (j.length() > 500) j.remove(j.keys().next())
+        j.put(k.lowercase().trim(), v); db.edit().putString("skills", j.toString()).apply()
+    }
+    suspend fun run(raw: String, key: String): String {
+        val c = raw.lowercase().trim()
+        val j = JSONObject(db.getString("skills", "{}") ?: "{}")
+        if (j.has(c)) return j.getString(c)
+        when {
+            c.contains("فلاش") || c.contains("flash") -> return try {
+                val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                flash = !flash; cm.setTorchMode(cm.cameraIdList[0], flash)
+                if (flash) "شعلت الفلاش" else "طفيت الفلاش"
+            } catch (_: Exception) { "تعذر الفلاش" }
+            c.contains("ويفي") || c.contains("wifi") -> { ctx.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "حليت الويفي" }
+            c.contains("رجوع") || c.contains("back") -> { ControlService.inst?.back(); return "رجعت" }
+            c.contains("الرئيسية") || c.contains("home") -> { ControlService.inst?.home(); return "الرئيسية" }
+            c.startsWith("تعلم ") -> { val p = c.removePrefix("تعلم ").split("="); if (p.size==2) { learn(p[0], p[1]); return "تطورت وتعلمت: ${p[0]}" } }
+            c.contains("حل ") || c.contains("open ") -> {
+                val n = c.replace("حل ", "").replace("open ", "").trim()
+                val pm = ctx.packageManager
+                for (a in pm.getInstalledApplications(0)) if (pm.getApplicationLabel(a).toString().lowercase().contains(n)) {
+                    pm.getLaunchIntentForPackage(a.packageName)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "حليت $n" }
+                }
+                return "ما لقيتش $n"
+            }
+        }
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        if (net && key.isNotBlank() && safe()) return withContext(Dispatchers.IO) {
+            try {
+                val u = URL("https://googleapis.com")
+                val con = (u.openConnection() as HttpURLConnection).apply { requestMethod="POST"; setRequestProperty("Content-Type","application/json"); doOutput=true }
+                val b = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "أنت SIMOHAMED AI، جاوب باختصار وبالدارجة: $raw")))))
+                con.outputStream.write(b.toString().toByteArray())
+                val r = JSONObject(con.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+                if (r.length < 200) learn(c, r); r
+            } catch (_: Exception) { "رجعت للوضع الأوفلاين" }
+        }
+        return "خدام أوفلاين. قولي: شعل الفلاش، حل الويفي، حل واتساب، أو تعلم السؤال = الجواب"
+    }
+}
+
+class BubbleService : Service(), TextToSpeech.OnInitListener {
+    private lateinit var wm: WindowManager; private lateinit var tv: TextView; private lateinit var br: Brain
+    private var tts: TextToSpeech? = null; private var sr: SpeechRecognizer? = null
+    private val sc = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    override fun onBind(i: Intent?) = null
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("ai","AI",NotificationManager.IMPORTANCE_LOW))
+        startForeground(1, Notification.Builder(this, "ai").setContentTitle("SIMOHAMED AI").setSmallIcon(android.R.drawable.ic_btn_speak_now).build())
+        br = Brain(this); tts = TextToSpeech(this, this); wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        tv = TextView(this).apply { text="🤖"; textSize=30f; setPadding(24,24,24,24); background=GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(Color.DKGRAY); setStroke(4, Color.CYAN) } }
+        val p = WindowManager.LayoutParams(-2, -2, if (Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.START; x=50; y=300 }
+        var ix=0; var iy=0; var tx=0f; var ty=0f
+        tv.setOnTouchListener { _, e -> when(e.action) {
+            MotionEvent.ACTION_DOWN -> { ix=p.x; iy=p.y; tx=e.rawX; ty=e.rawY; true }
+            MotionEvent.ACTION_MOVE -> { p.x=ix+(e.rawX-tx).toInt(); p.y=iy+(e.rawY-ty).toInt(); wm.updateViewLayout(tv,p); true }
+            MotionEvent.ACTION_UP -> { if (Math.abs(e.rawX-tx)<15 && Math.abs(e.rawY-ty)<15) listen(); true }
+            else -> false
+        }}
+        wm.addView(tv, p)
+    }
+    private fun listen() {
+        tv.text="🎙️"; sr?.destroy(); sr = SpeechRecognizer.createSpeechRecognizer(this)
+        sr?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) {}; override fun onBeginningOfSpeech() {}; override fun onRmsChanged(r: Float) {}; override fun onBufferReceived(b: ByteArray?) {}; override fun onPartialResults(p: Bundle?) {}; override fun onEvent(t: Int, p: Bundle?) {}
+            override fun onEndOfSpeech() { tv.text="🧠" }; override fun onError(e: Int) { tv.text="🤖" }
+            override fun onResults(r: Bundle?) {
+                val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                if (t.isNotBlank()) sc.launch {
+                    val rep = br.run(t, getSharedPreferences("AI_MEM", Context.MODE_PRIVATE).getString("key", "") ?: "")
+                    tv.text="🗣️"; tts?.speak(rep, TextToSpeech.QUEUE_FLUSH, null, "1"); delay(2500); tv.text="🤖"
+                } else tv.text="🤖"
+            }
+        })
+        sr?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-MA"))
+    }
+    override fun onInit(s: Int) { if (s == TextToSpeech.SUCCESS) tts?.language = Locale("ar") }
+    override fun onDestroy() { super.onDestroy(); sc.cancel(); tts?.shutdown(); sr?.destroy(); wm.removeView(tv) }
+}
+
+class MainActivity : AppCompatActivity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val db = getSharedPreferences("AI_MEM", Context.MODE_PRIVATE)
+        val l = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(48,64,48,48) }
+        val ed = EditText(this).apply { hint="Gemini API Key (اختياري)"; setText(db.getString("key","")) }
+        val b1 = Button(this).apply { text="💾 حفظ وتفعيل الصلاحيات"; setOnClickListener {
+            db.edit().putString("key", ed.text.toString().trim()).apply()
+            ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA), 1)
+            if (!Settings.canDrawOverlays(this@MainActivity)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }}
+        val b2 = Button(this).apply { text="⚙️ تفعيل التحكم الكامل"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+        val b3 = Button(this).apply { text="🚀 تشغيل SIMOHAMED AI"; setOnClickListener {
+            if (Settings.canDrawOverlays(this@MainActivity)) {
+                val s = Intent(this@MainActivity, BubbleService::class.java)
+                if (Build.VERSION.SDK_INT>=26) startForegroundService(s) else startService(s); finish()
+            }
+        }}
+        l.addView(TextView(this).apply { text="🤖 SIMOHAMED AI"; textSize=24f }); l.addView(ed); l.addView(b1); l.addView(b2); l.addView(b3)
+        setContentView(l)
+    }
+}'''
+
+with open("app/src/main/java/com/simohamed/ai/MainActivity.kt", "w") as f:
+    f.write(kt)
