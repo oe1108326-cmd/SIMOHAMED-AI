@@ -1,173 +1,22 @@
-name: Build SIMOHAMED-AI APK
+name: Build APK
 on:
   push:
     branches: [ main ]
-  workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Generate App Files
-        run: |
-          mkdir -p app/src/main/java/com/simohamed/ai app/src/main/res/xml app/src/main/res/values
-          
-          cat << 'EOF' > settings.gradle
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
-          rootProject.name = "SIMOHAMED-AI"
-          include ':app'
-          EOF
-
-          cat << 'EOF' > build.gradle
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
-          }
-          EOF
-
-          cat << 'EOF' > gradle.properties
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          EOF
-
-          cat << 'EOF' > app/build.gradle
-          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
-          android {
-              namespace 'com.simohamed.ai'
-              compileSdk 34
-              defaultConfig { applicationId "com.simohamed.ai"; minSdk 26; targetSdk 34; versionCode 1; versionName "1.0" }
-              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-              kotlinOptions { jvmTarget = '17' }
-          }
-          dependencies {
-              implementation 'androidx.core:core-ktx:1.12.0'
-              implementation 'androidx.appcompat:appcompat:1.6.1'
-              implementation 'com.google.android.material:material:1.11.0'
-              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/res/values/strings.xml
-          <resources><string name="app_name">SIMOHAMED AI</string><string name="acc_desc">SIMOHAMED AI Control</string></resources>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/acc_config.xml
-          <accessibility-service xmlns:android="http://android.com"
-              android:description="@string/acc_desc" android:accessibilityEventTypes="typeAllMask"
-              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
-              android:canRetrieveWindowContent="true" android:canPerformGestures="true" android:notificationTimeout="100" />
-          EOF
-
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <manifest xmlns:android="http://android.com">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-              <uses-permission android:name="android.permission.CAMERA" />
-              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-              <application android:allowBackup="true" android:label="@string/app_name" android:supportsRtl="true" android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-                  </activity>
-                  <service android:name=".FloatingBubbleService" android:enabled="true" android:exported="false" android:foregroundServiceType="specialUse" />
-                  <service android:name=".DeviceControlService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
-                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
-                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/acc_config" />
-                  </service>
-              </application>
-          </manifest>
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/simohamed/ai/CoreEngine.kt
-          package com.simohamed.ai
-
-          import android.accessibilityservice.AccessibilityService
-          import android.app.ActivityManager
-          import android.content.Context
-          import android.content.Intent
-          import android.hardware.camera2.CameraManager
-          import android.net.ConnectivityManager
-          import android.net.NetworkCapabilities
-          import android.os.BatteryManager
-          import android.provider.Settings
-          import android.view.accessibility.AccessibilityEvent
-          import kotlinx.coroutines.Dispatchers
-          import kotlinx.coroutines.withContext
-          import org.json.JSONArray
-          import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
-
-          class DeviceControlService : AccessibilityService() {
-              companion object { var instance: DeviceControlService? = null }
-              override fun onServiceConnected() { super.onServiceConnected(); instance = this }
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
-              fun back() { performGlobalAction(GLOBAL_ACTION_BACK) }
-              fun home() { performGlobalAction(GLOBAL_ACTION_HOME) }
-              override fun onDestroy() { super.onDestroy(); instance = null }
-          }
-
-          class AutonomousBrain(private val context: Context) {
-              private val prefs = context.getSharedPreferences("SIMOHAMED_DB", Context.MODE_PRIVATE)
-              private var flashOn = false
-
-              fun canEvolveSafely(): Boolean {
-                  val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                  val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
-                  val freeRam = (mi.availMem.toDouble() / mi.totalMem.toDouble()) * 100
-                  val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                  val bat = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                  return freeRam > 20.0 && bat > 15 && !mi.lowMemory
-              }
-
-              fun saveSkill(cmd: String, action: String) {
-                  if (!canEvolveSafely()) { try { context.cacheDir.deleteRecursively(); System.gc() } catch (_: Exception) {} }
-                  val db = JSONObject(prefs.getString("skills", "{}") ?: "{}")
-                  if (db.length() > 500) db.remove(db.keys().next())
-                  db.put(cmd.lowercase().trim(), action)
-                  prefs.edit().putString("skills", db.toString()).apply()
-              }
-
-              fun isOnline(): Boolean {
-                  val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                  val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-                  return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-              }
-
-              suspend fun execute(input: String, apiKey: String): String {
-                  val cmd = input.lowercase().trim()
-                  val db = JSONObject(prefs.getString("skills", "{}") ?: "{}")
-                  if (db.has(cmd)) {
-                      val act = db.getString(cmd)
-                      return when {
-                          act.startsWith("SAY:") -> act.removePrefix("SAY:")
-                          act.startsWith("APP:") -> openApp(act.removePrefix("APP:"))
-                          else -> act
-                      }
-                  }
-                  when {
-                      cmd.contains("فلاش") || cmd.contains("ضو") || cmd.contains("flash") -> return toggleFlash()
-                      cmd.contains("ويفي") || cmd.contains("wifi") -> { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }); return "حليت الويفي" }
-                      cmd.contains("بلوتوث") || cmd.contains("bluetooth") -> { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }); return "حليت البلوتوث" }
-                      cmd.contains("رجوع") || cmd.contains("back") -> { DeviceControlService.instance?.back(); return "رجعت" }
-                      cmd.contains("الرئيسية") || cmd.contains("home") -> { DeviceControlService.instance?.home(); return "الشاشة الرئيسية" }
-                      cmd.startsWith("تعلم ") -> {
-                          val p = cmd.removePrefix("تعلم ").split("=")
-                          if (p.size == 2) { saveSkill(p[0], "SAY:${p[1]}"); return "تعلمت أمر جديد: ${p[0]}" }
-                      }
-                      cmd.contains("حل ") || cmd.contains("افتح ") || cmd.contains("open ") -> return openApp(cmd.replace("حل ", "").replace("افتح ", "").replace("open ", "").trim())
-                  }
-                  if (isOnline() && apiKey.isNotBlank() && canEvolveSafely()) {
-                      val rep = askGemini(input, apiKey)
-                      if (rep.length < 250 && !rep.startsWith("خطأ")) saveSkill(cmd, "SAY:$rep")
-                      return rep
-                  }
-                  return "خدام أوفلاين. قولي: شعل الفلاش، حل الويفي، حل واتساب، أو تعلم الأمر = الجواب"
-              }
-
-              private fun toggleFlash(): String = try {
+      - uses: actions/checkout@v4
+      - run: python3 setup.py && python3 code.py
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SIMOHAMED-AI-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
